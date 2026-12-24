@@ -64,6 +64,11 @@ export class Connection extends EventEmitter {
 		id: string = randomUUID(),
 	): Promise<Connection> {
 		return new Promise((resolve, reject) => {
+			// Built here: a throw inside the data handler would be uncaught.
+			const passwordCommand =
+				config.password === undefined
+					? undefined
+					: `password ${escapeArg(config.password)}\n`;
 			const socket = createConnection(config);
 			let version = "";
 
@@ -81,7 +86,7 @@ export class Connection extends EventEmitter {
 					version = message.substring("OK MPD ".length).trim();
 					clearTimeout(timer);
 
-					if (config.password !== undefined) {
+					if (passwordCommand !== undefined) {
 						debug("Sending password...");
 						socket.once("data", (data2) => {
 							const message2 = data2.toString("utf8");
@@ -102,7 +107,7 @@ export class Connection extends EventEmitter {
 								new Error(`Failed to authenticate with password: ${message2}`),
 							);
 						});
-						socket.write(`password ${escapeArg(config.password)}\n`, "utf8");
+						socket.write(passwordCommand, "utf8");
 						return;
 					}
 
@@ -159,8 +164,9 @@ export class Connection extends EventEmitter {
 	 * @returns A ReadableStream that yields response lines until the command completes or fails.
 	 */
 	executeCommand(command: string | Command): ReadableStream<ResponseLine> {
-		this.isExecutingCommand = true;
+		// Serialized first: a throw after the flag is set would block the release.
 		const commandStr = `${command}\n`;
+		this.isExecutingCommand = true;
 		let isCleanedUp = false;
 		let cleanupListeners!: () => void;
 		let responseTimer: NodeJS.Timeout | undefined;

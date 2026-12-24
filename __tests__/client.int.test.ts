@@ -161,6 +161,41 @@ describe("MpdClient Integration Tests", () => {
 			}
 		});
 
+		it("should deliver backslashes and quotes to MPD unchanged", async () => {
+			// MPD echoes a message back verbatim to a subscriber on the same connection.
+			const text = 'AC\\DC \\"quoted" trailing\\';
+			const channel = `mpd3-escape-${process.pid}`;
+			const response = await client.sendCommands([
+				Command.cmd("subscribe", channel),
+				Command.cmd("sendmessage", channel, text),
+				"readmessages",
+				Command.cmd("unsubscribe", channel),
+			]);
+			expect(response.split("\n")).toContain(`message: ${text}`);
+		});
+
+		it("should find songs whose URI needs escaping", async (context) => {
+			const songs = await client
+				.streamCommand("listall")
+				.then((stream) =>
+					stream.pipeThrough(
+						Parsers.transformToList({ delimiterKeys: "file" }),
+					),
+				)
+				.then(Parsers.aggregateToList);
+			const uris = songs
+				.map((song) => String(song.file))
+				.filter((uri) => /[\\"]/.test(uri));
+			context.skip(uris.length === 0, "no such URI in the library");
+
+			for (const uri of uris) {
+				const response = await client.sendCommand(
+					Command.cmd("find", "file", uri),
+				);
+				expect(response.split("\n")).toContain(`file: ${uri}`);
+			}
+		});
+
 		it("should handle command errors", async () => {
 			await expect(client.sendCommand("invalid_command")).rejects.toThrow(
 				MpdError,

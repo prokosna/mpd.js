@@ -10,6 +10,7 @@ import { OK, PACKAGE_NAME } from "./const.js";
 import { EventManager } from "./event.js";
 import { CommandExecutor } from "./executor.js";
 import { Parsers } from "./parsers.js";
+import { escapeArg } from "./parserUtils.js";
 import { Semaphore } from "./semaphore.js";
 import type { BinaryResult, ResponseLine } from "./types.js";
 
@@ -149,6 +150,10 @@ export class Client extends EventEmitter {
 		debug("Connecting...");
 		const appliedConfig = applyDefaultValuesIfNotSet(config);
 		validateBinaryConfig(appliedConfig);
+		if (appliedConfig.password !== undefined) {
+			// Fails here so that an invalid password is not retried.
+			escapeArg(appliedConfig.password);
+		}
 		const client = new Client(appliedConfig);
 		debug("Client instance created.");
 

@@ -20,7 +20,15 @@ export const isNonEmptyString = (val: unknown): boolean =>
 	isString(val) && !!val.trim().length;
 
 export function escapeArg(arg: unknown): string {
-	const escaped = `${arg}`.replace(/"/g, '\\"');
+	const value = `${arg}`;
+	// A line break ends the command, letting an argument inject another one.
+	if (/[\r\n\0]/.test(value)) {
+		throw new TypeError(
+			"MPD command arguments must not contain line breaks or NUL",
+		);
+	}
+	// Backslashes go first, or the ones added for quotes get doubled.
+	const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 	return `"${escaped}"`;
 }
 
