@@ -1,8 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { normalizeKey, parseLineToKeyValue, parsers } from "../lib/parserUtils";
+import {
+	escapeArg,
+	normalizeKey,
+	parseLineToKeyValue,
+	parsers,
+} from "../lib/parserUtils";
 import type { ParsedAudio, ParsedRange, ParsedTime } from "../lib/types";
 
 describe("MPD Parser Utilities", () => {
+	describe("escapeArg", () => {
+		// String.raw keeps the expected wire text readable: no JS escaping.
+		it.each([
+			["plain text", "abc def", '"abc def"'],
+			["a double quote", 'say "hi"', String.raw`"say \"hi\""`],
+			["a backslash", "AC\\DC", String.raw`"AC\\DC"`],
+			["a trailing backslash", "dir\\", String.raw`"dir\\"`],
+			["a backslash before a quote", 'a\\"b', String.raw`"a\\\"b"`],
+			["an empty string", "", '""'],
+			["a number", 42, '"42"'],
+		])("should quote and escape %s", (_, arg, expected) => {
+			expect(escapeArg(arg)).toBe(expected);
+		});
+
+		it.each(["a\nb", "a\rb", "a\0b"])("should reject %j", (arg) => {
+			expect(() => escapeArg(arg)).toThrow(TypeError);
+		});
+	});
+
 	describe("normalizeKey", () => {
 		it("should convert various cases to camelCase", () => {
 			expect(normalizeKey("SomeKeyName")).toBe("someKeyName"); // PascalCase

@@ -127,6 +127,34 @@ describe("Connection (Expanded Mock Tests)", () => {
 		expect(lastCreatedSocket.removeAllListeners).toHaveBeenCalledWith("close");
 	});
 
+	it("should escape backslashes and quotes in the password", async () => {
+		const config = { host: "localhost", port: 6600, password: 'pa\\ss"\\' };
+		const connectPromise = Connection.connect(config);
+		if (!lastCreatedSocket) throw new Error("Socket mock not created");
+
+		lastCreatedSocket.simulateData(`${OK} MPD 0.23.5\n`);
+		await Promise.resolve();
+
+		expect(lastCreatedSocket.write).toHaveBeenCalledWith(
+			`${String.raw`password "pa\\ss\"\\"`}\n`,
+			"utf8",
+		);
+
+		lastCreatedSocket.simulateData(`${OK}\n`);
+		await connectPromise;
+	});
+
+	it("should reject a password with a line break", async () => {
+		await expect(
+			Connection.connect({
+				host: "localhost",
+				port: 6600,
+				password: "a\nshutdown",
+			}),
+		).rejects.toThrow(TypeError);
+		expect(mocks.mockCreateConnection).not.toHaveBeenCalled();
+	});
+
 	it("should reject if password authentication fails", async () => {
 		const config = { host: "localhost", port: 6600, password: "wrongPassword" };
 		const connectPromise = Connection.connect(config);

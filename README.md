@@ -149,6 +149,18 @@ The client implements automatic reconnection in two scenarios:
 2. **Event Monitoring**: If the event monitoring connection drops (used for system events), the client automatically attempts to reconnect up to `maxRetries` times. System events will continue to be emitted after successful reconnection. A `close` event is only emitted after all reconnection attempts have been exhausted.
 3. **Unresponsive Server**: A server that disappears without closing its sockets (host power loss, network path change) is detected instead of hanging forever. A command that receives no data for `commandTimeout` rejects and its connection is replaced on the next command, and a failed heartbeat closes the event connection, which then follows the reconnection path in (2).
 
+### Command arguments
+
+Pass the arguments of `Command`, the `uri` of `readBinary` and the `password` option raw. The library quotes them and escapes `\` and `"`. An argument or password containing `\r`, `\n` or `\0` is rejected with a `TypeError`, because a line break ends a command in MPD's protocol.
+
+A command given as a plain string is sent as is, so quoting and escaping it is up to you.
+
+#### Migrating from 2.x
+
+2.x escaped only `"`. If you doubled backslashes yourself to work around that, stop: 3.0.0 escapes them, so pre-escaped values now reach MPD with the extra backslashes. 3.0.0 also rejects arguments and passwords containing line breaks or NUL with a `TypeError`.
+
+The escaping inside an MPD [filter expression](https://mpd.readthedocs.io/en/latest/protocol.html#filters) is a separate layer: keep applying that one, and remove only the level added for the command argument.
+
 ### `client.sendCommand(command: string | Command): Promise<string>`
 
 Sends a command to the MPD server.
@@ -186,7 +198,7 @@ Sends multiple commands as a command list and returns the response as a `Readabl
 Reads a whole binary object, such as cover art, requesting as many chunks as needed over a single pool connection.
 
 - **`command`**: `'albumart'` (a cover file next to the song) or `'readpicture'` (a picture embedded in the song).
-- **`uri`**: The URI of the song. It is escaped like any `Command` argument.
+- **`uri`**: The URI of the song. Pass it raw; it is [escaped](#command-arguments) like any `Command` argument.
 - **`options.maxBytes`**: Largest object to accept (default: `16777216`).
 
 **Returns:** A `Promise` resolving to `{ data: Buffer, size: number, type?: string }`, or `undefined` if the response has no binary data (e.g. `readpicture` on a song without a picture). `albumart` never reports a `type`.

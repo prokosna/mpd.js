@@ -24,6 +24,11 @@ describe("Command", () => {
 		);
 	});
 
+	test("should escape backslashes and quotes on the wire", () => {
+		const cmd = Command.cmd("add", 'weird\\path"x/');
+		expect(cmd.toString()).toBe(String.raw`add "weird\\path\"x/"`);
+	});
+
 	test("should create command list", () => {
 		const cmd = new Command("command_list_begin");
 		expect(cmd.toString()).toBe("command_list_begin ");

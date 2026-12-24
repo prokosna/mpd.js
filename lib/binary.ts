@@ -2,6 +2,7 @@ import { Command } from "./command.js";
 import type { Connection } from "./connection.js";
 import { BinaryTooLargeError } from "./error.js";
 import { aggregateToString, takeBinaryResponse } from "./parsers.js";
+import { escapeArg } from "./parserUtils.js";
 import type { BinaryResult } from "./types.js";
 import { isVersionAtLeast } from "./version.js";
 
@@ -37,6 +38,8 @@ export async function readBinaryObject(
 	options: { chunkSize: number; maxBytes?: number },
 ): Promise<BinaryResult | undefined> {
 	const { chunkSize, maxBytes = DEFAULT_MAX_BYTES } = options;
+	// Rejects an invalid URI before `binarylimit` is written.
+	escapeArg(uri);
 	await applyBinaryLimit(connection, chunkSize);
 
 	const readChunk = (offset: number) =>
