@@ -2,28 +2,8 @@
 
 All notable changes to `@prokosna/mpd3` are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/), and the
-git tag `vX.Y.Z` matches the `@prokosna/mpd3@X.Y.Z` published to the
+git tag `X.Y.Z` matches the `@prokosna/mpd3@X.Y.Z` published to the
 npm registry.
-
-## [2.2.0] - Unreleased
-
-### Fixed
-
-- **Corrupted or hanging binary responses.** When a `binary: N` header
-  and the start of its payload arrived in the same TCP chunk, the
-  payload bytes were decoded as text and lost, so the command timed out
-  or returned wrong data. The newline MPD sends after a payload is no
-  longer emitted as an empty line.
-
-### Added
-
-- `client.readBinary(command, uri, options)` reads a whole `albumart`
-  or `readpicture` object, and `BinaryTooLargeError` reports one over
-  `maxBytes`.
-- `takeBinaryResponse` parser, which returns `size` and `type` along
-  with the data.
-- `binaryReadConcurrency` (default `1`) and `binaryChunkSize`
-  (default `524288`) options.
 
 ## [2.1.0] - 2026-10-28
 
