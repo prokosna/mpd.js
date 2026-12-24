@@ -8,11 +8,17 @@ permissions:
   contents: write
   pull-requests: write
 
+# Serialized so two pushes never update the release PR or publish at once.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - name: Run release-please
         id: release
@@ -30,12 +36,14 @@ jobs:
       # npm trusted publishing: no token secret, provenance is attached automatically.
       id-token: write
     steps:
+      # The tag, not the triggering commit, which may be newer than the release.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
       # Trusted publishing needs npm 11.5.1 or later, which Node.js 24 ships.
       - name: Use Node.js 24.x
         uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm publish --access public
