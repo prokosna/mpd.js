@@ -9,6 +9,26 @@ export interface ResponseLine {
 	binaryData?: Buffer;
 }
 
+/** A single response to a binary command such as `albumart` or `readpicture`. */
+export interface BinaryResponse {
+	/** Total size of the object in bytes, from the `size:` line. */
+	size?: number;
+	/** MIME type, from the `type:` line. */
+	type?: string;
+	/** The binary payload of this response, possibly only part of the object. */
+	data: Buffer;
+}
+
+/** A complete binary object read with `Client.readBinary`. */
+export interface BinaryResult {
+	/** The whole object. */
+	data: Buffer;
+	/** Size of the object in bytes. */
+	size: number;
+	/** MIME type, if the server reported one. */
+	type?: string;
+}
+
 /** Represents parsed time values (e.g., from 'Time: 10:60'). */
 export interface ParsedTime {
 	elapsed?: number;

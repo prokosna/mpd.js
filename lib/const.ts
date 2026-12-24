@@ -4,5 +4,7 @@ export const ACK_PREFIX = "ACK ";
 export const CHANGED_EVENT_PREFIX = "changed: ";
 export const EVENT_CONNECTION_AVAILABLE = "available";
 
-// Regex to match the 'binary: <length>' header, case-insensitive. Captures the length.
-export const BINARY_HEADER_REGEX = /^binary:\s*(\d+)$/i;
+// The 'binary: <length>' header. Every line matching the regex contains the
+// prefix, which is what lets the parser search raw bytes for headers.
+export const BINARY_HEADER_PREFIX = "binary: ";
+export const BINARY_HEADER_REGEX = /^binary: (\d+)$/;

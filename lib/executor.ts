@@ -61,6 +61,33 @@ export class CommandExecutor {
 	}
 
 	/**
+	 * Runs `fn` with exclusive use of one pooled connection, for operations that
+	 * need several commands on the same connection.
+	 *
+	 * @param fn Receives the connection. It must consume every stream it opens.
+	 * @returns A Promise that settles with the outcome of `fn`, after the
+	 *          connection has been released.
+	 */
+	async withConnection<T>(
+		fn: (connection: Connection) => Promise<T>,
+	): Promise<T> {
+		const connection = await this.connectionPool.getConnection();
+		try {
+			return await fn(connection);
+		} finally {
+			await this.release(connection);
+		}
+	}
+
+	private async release(connection: Connection): Promise<void> {
+		try {
+			await this.connectionPool.releaseConnection(connection);
+		} catch (error) {
+			debug(`Error releasing connection: ${error.message}`);
+		}
+	}
+
+	/**
 	 * Processes a single item.
 	 */
 	private async processItem(item: CommandItem): Promise<void> {
@@ -80,11 +107,7 @@ export class CommandExecutor {
 			item.reject(error);
 		} finally {
 			if (connection) {
-				try {
-					await this.connectionPool.releaseConnection(connection);
-				} catch (error) {
-					debug(`Error releasing connection: ${error.message}`);
-				}
+				await this.release(connection);
 			}
 			debug("Finished command processing.");
 		}
