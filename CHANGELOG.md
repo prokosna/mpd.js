@@ -5,6 +5,13 @@ Versioning follows [Semantic Versioning](https://semver.org/), and the
 git tag `X.Y.Z` matches the `@prokosna/mpd3@X.Y.Z` published to the
 npm registry.
 
+## [2.2.0](https://github.com/prokosna/mpd.js/compare/2.1.0...2.2.0) (2026-12-24)
+
+
+### Features
+
+* read binary responses reliably and add readBinary ([#21](https://github.com/prokosna/mpd.js/issues/21)) ([47b0f56](https://github.com/prokosna/mpd.js/commit/47b0f568c81e202c8e444d7b1f5559a1c58c8d51))
+
 ## [2.1.0] - 2026-10-28
 
 ### Fixed
