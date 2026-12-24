@@ -5,6 +5,17 @@ Versioning follows [Semantic Versioning](https://semver.org/), and the
 git tag `X.Y.Z` matches the `@prokosna/mpd3@X.Y.Z` published to the
 npm registry.
 
+## [3.0.0](https://github.com/prokosna/mpd.js/compare/2.2.0...3.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* callers that doubled backslashes to work around the old escaping must stop, and arguments with line breaks or NUL now reject.
+
+### Bug Fixes
+
+* escape backslashes and reject line breaks in command arguments ([#24](https://github.com/prokosna/mpd.js/issues/24)) ([2403794](https://github.com/prokosna/mpd.js/commit/24037944a6146aefb226ddf36bbd753f2f97cc90))
+
 ## [2.2.0](https://github.com/prokosna/mpd.js/compare/2.1.0...2.2.0) (2026-12-24)
 
 
