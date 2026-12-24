@@ -7,8 +7,9 @@ import {
 	LineToListTransformer,
 	normalizeKey,
 	parseLineToKeyValue,
+	parsers,
 } from "./parserUtils.js";
-import type { MpdTypedObject, ResponseLine } from "./types.js";
+import type { BinaryResponse, MpdTypedObject, ResponseLine } from "./types.js";
 
 /**
  * Common options for parsing MPD responses into objects.
@@ -343,6 +344,36 @@ export async function takeFirstBinary(
 }
 
 /**
+ * Consumes a whole binary response, keeping the `size` and `type` fields that
+ * `takeFirstBinary` discards. If there are several binary payloads, only the
+ * first is returned.
+ *
+ * @param stream - The ReadableStream of ResponseLine to consume.
+ * @returns A promise that resolves with the response, or undefined if it
+ *          contained no binary line.
+ */
+export async function takeBinaryResponse(
+	stream: ReadableStream<ResponseLine>,
+): Promise<BinaryResponse | undefined> {
+	let size: number | undefined;
+	let type: string | undefined;
+	let data: Buffer | undefined;
+	for await (const line of stream) {
+		if (line.binaryData) {
+			data ??= line.binaryData;
+			continue;
+		}
+		const [key, value] = parseLineToKeyValue(line.raw) ?? [];
+		if (key === "size") {
+			size ??= parsers.parseNumber(value);
+		} else if (key === "type") {
+			type ??= value;
+		}
+	}
+	return data === undefined ? undefined : { size, type, data };
+}
+
+/**
  * Aggregated namespace object exposing every parser utility.
  * Provided for backward compatibility and ergonomic access; prefer importing
  * the individual functions directly when bundle-size matters, since named
@@ -368,4 +399,5 @@ export const Parsers = {
 	takeFirstObject,
 	takeFirstLineValue,
 	takeFirstBinary,
+	takeBinaryResponse,
 };

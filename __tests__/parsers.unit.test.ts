@@ -318,3 +318,48 @@ describe("MpdParsers", () => {
 		});
 	});
 });
+
+describe("takeBinaryResponse", () => {
+	const streamOf = (...lines: ResponseLine[]) =>
+		new ReadableStream<ResponseLine>({
+			start(controller) {
+				for (const line of lines) {
+					controller.enqueue(line);
+				}
+				controller.close();
+			},
+		});
+	const data = Buffer.from("abc");
+
+	it("returns size, type and data", async () => {
+		const stream = streamOf(rl("size: 10"), rl("type: image/png"), {
+			raw: "binary: 3",
+			binaryData: data,
+		});
+
+		await expect(Parsers.takeBinaryResponse(stream)).resolves.toEqual({
+			size: 10,
+			type: "image/png",
+			data,
+		});
+	});
+
+	it("leaves type undefined when absent", async () => {
+		const stream = streamOf(rl("size: 3"), {
+			raw: "binary: 3",
+			binaryData: data,
+		});
+
+		await expect(Parsers.takeBinaryResponse(stream)).resolves.toEqual({
+			size: 3,
+			type: undefined,
+			data,
+		});
+	});
+
+	it("returns undefined without a binary line", async () => {
+		await expect(
+			Parsers.takeBinaryResponse(streamOf(rl("size: 3"))),
+		).resolves.toBeUndefined();
+	});
+});

@@ -3,12 +3,12 @@ import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
 import { createConnection } from "node:net";
 import { ReadableStream } from "node:stream/web";
-import { StringDecoder } from "node:string_decoder";
 import debugCreator from "debug";
 import type { Config } from "./client.js";
 import type { Command } from "./command.js";
 import {
 	ACK_PREFIX,
+	BINARY_HEADER_PREFIX,
 	BINARY_HEADER_REGEX,
 	EVENT_CONNECTION_AVAILABLE,
 	OK,
@@ -20,6 +20,8 @@ import type { ResponseLine } from "./types.js";
 
 const debug = debugCreator(`${PACKAGE_NAME}:connection`);
 
+const NEWLINE = 0x0a;
+
 /**
  * Represents a single connection to an MPD server.
  * Manages the socket connection, command execution, and response parsing.
@@ -29,6 +31,8 @@ export class Connection extends EventEmitter {
 	readonly socket: Socket;
 	private readonly mpdVersion: string;
 	private readonly commandTimeout: number;
+	/** Whether `binarylimit` has already been sent on this connection. */
+	binaryLimitApplied = false;
 	private busy: boolean;
 	private isExecutingCommand: boolean;
 	private readonly COMMAND_EXECUTION_FINISHED = "COMMAND_EXECUTION_FINISHED";
@@ -157,8 +161,6 @@ export class Connection extends EventEmitter {
 	executeCommand(command: string | Command): ReadableStream<ResponseLine> {
 		this.isExecutingCommand = true;
 		const commandStr = `${command}\n`;
-		let buffer = "";
-		const decoder = new StringDecoder("utf8");
 		let isCleanedUp = false;
 		let cleanupListeners!: () => void;
 		let responseTimer: NodeJS.Timeout | undefined;
@@ -180,7 +182,9 @@ export class Connection extends EventEmitter {
 			start: (controller) => {
 				debug(`Executing command: ${commandStr.trim()}`);
 
-				let mode: "text" | "binary" = "text";
+				// Kept as bytes: a binary payload may start in the same chunk as its header.
+				let partialLine: Buffer = Buffer.alloc(0);
+				let mode: "text" | "binary" | "binary-end" = "text";
 				let expectedBinaryBytes = 0;
 				let receivedBinaryBytes = 0;
 				let binaryBufferAccumulator: Buffer[] = [];
@@ -203,85 +207,88 @@ export class Connection extends EventEmitter {
 					}
 				};
 
+				const handleTextLine = (rawLine: string) => {
+					const binaryMatch = rawLine.match(BINARY_HEADER_REGEX);
+					if (!binaryMatch) {
+						enqueueRegularTextLine(rawLine);
+						return;
+					}
+
+					const length = Number.parseInt(binaryMatch[1], 10);
+					if (length === 0) {
+						controller.enqueue({ raw: rawLine, binaryData: Buffer.alloc(0) });
+						debug("Received zero-length binary data.");
+						mode = "binary-end";
+						return;
+					}
+
+					pendingBinaryLine = { raw: rawLine };
+					mode = "binary";
+					expectedBinaryBytes = length;
+					receivedBinaryBytes = 0;
+					binaryBufferAccumulator = [];
+				};
+
 				const dataListener = (data: Buffer) => {
 					if (isCleanedUp) return;
 					armResponseTimer();
 
-					let remainingChunk = data;
+					let input: Buffer =
+						partialLine.length > 0 ? Buffer.concat([partialLine, data]) : data;
+					partialLine = Buffer.alloc(0);
 
-					while (remainingChunk.length > 0 && !isCleanedUp) {
+					while (input.length > 0 && !isCleanedUp) {
 						if (mode === "binary") {
-							const bytesNeeded = expectedBinaryBytes - receivedBinaryBytes;
-							const bytesToProcess = Math.min(
-								remainingChunk.length,
-								bytesNeeded,
+							const binaryChunk = input.subarray(
+								0,
+								expectedBinaryBytes - receivedBinaryBytes,
 							);
-							const binaryChunk = remainingChunk.subarray(0, bytesToProcess);
-
 							binaryBufferAccumulator.push(binaryChunk);
-							receivedBinaryBytes += bytesToProcess;
-							remainingChunk = remainingChunk.subarray(bytesToProcess);
+							receivedBinaryBytes += binaryChunk.length;
+							input = input.subarray(binaryChunk.length);
 
 							if (receivedBinaryBytes === expectedBinaryBytes) {
-								if (pendingBinaryLine) {
-									pendingBinaryLine.binaryData = Buffer.concat(
-										binaryBufferAccumulator,
-									);
-									controller.enqueue(pendingBinaryLine);
-								} else {
-									debug(
-										"Internal error: pendingBinaryLine was missing when binary data finished.",
-									);
-								}
-
-								mode = "text";
-								expectedBinaryBytes = 0;
-								receivedBinaryBytes = 0;
+								pendingBinaryLine.binaryData = Buffer.concat(
+									binaryBufferAccumulator,
+								);
+								controller.enqueue(pendingBinaryLine);
+								mode = "binary-end";
 								binaryBufferAccumulator = [];
 								pendingBinaryLine = undefined;
-							} else {
-								// Binary not finished, consumed the whole remainingChunk for now
-								break;
 							}
+						} else if (mode === "binary-end") {
+							// MPD terminates every payload with a newline of its own.
+							if (input[0] === NEWLINE) {
+								input = input.subarray(1);
+							}
+							mode = "text";
 						} else {
-							buffer += decoder.write(remainingChunk);
-							remainingChunk = Buffer.alloc(0);
-
-							while (mode === "text" && !isCleanedUp) {
-								const newlineIndex = buffer.indexOf("\n");
-								if (newlineIndex === -1) break;
-
-								const rawLine = buffer.substring(0, newlineIndex);
-								buffer = buffer.substring(newlineIndex + 1);
-
-								const binaryMatch = rawLine.match(BINARY_HEADER_REGEX);
-								if (binaryMatch) {
-									const length = Number.parseInt(binaryMatch[1], 10);
-									if (!Number.isNaN(length) && length >= 0) {
-										pendingBinaryLine = { raw: rawLine };
-
-										if (length === 0) {
-											// Handle zero-length binary immediately
-											pendingBinaryLine.binaryData = Buffer.alloc(0);
-											controller.enqueue(pendingBinaryLine);
-											debug("Received zero-length binary data.");
-											pendingBinaryLine = undefined;
-										} else {
-											// Switch to binary mode
-											mode = "binary";
-											expectedBinaryBytes = length;
-											receivedBinaryBytes = 0;
-											binaryBufferAccumulator = [];
-											break;
-										}
-									} else {
-										debug("Invalid binary length in line: %s", rawLine);
-										enqueueRegularTextLine(rawLine);
-									}
-								} else {
+							// No payload can start before the line holding the next header
+							// prefix, so the lines up to there are decoded in one go.
+							const headerIndex = input.indexOf(BINARY_HEADER_PREFIX);
+							const textEnd = input.lastIndexOf(
+								NEWLINE,
+								headerIndex === -1 ? input.length - 1 : headerIndex,
+							);
+							if (textEnd !== -1) {
+								for (const rawLine of input
+									.toString("utf8", 0, textEnd)
+									.split("\n")) {
+									if (isCleanedUp) break;
 									enqueueRegularTextLine(rawLine);
 								}
+								input = input.subarray(textEnd + 1);
+								continue;
 							}
+
+							const newlineIndex = input.indexOf(NEWLINE);
+							if (newlineIndex === -1) {
+								partialLine = input;
+								break;
+							}
+							const rawLine = input.toString("utf8", 0, newlineIndex);
+							input = input.subarray(newlineIndex + 1);
+							handleTextLine(rawLine);
 						}
 					}
 				};
@@ -317,9 +324,6 @@ export class Connection extends EventEmitter {
 					this.socket.off("data", dataListener);
 					this.socket.off("error", errorListener);
 					this.socket.off("close", closeListener);
-					if (decoder.end()) {
-						debug("StringDecoder flushed remaining bytes during cleanup");
-					}
 					this.isExecutingCommand = false;
 					this.emit(this.COMMAND_EXECUTION_FINISHED);
 				};

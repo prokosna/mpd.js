@@ -3,13 +3,15 @@ import type * as net from "node:net";
 import os from "node:os";
 import type { ReadableStream } from "node:stream/web";
 import debugCreator from "debug";
+import { type BinaryCommand, readBinaryObject } from "./binary.js";
 import type { Command } from "./command.js";
 import { ConnectionPool } from "./connection.js";
 import { OK, PACKAGE_NAME } from "./const.js";
 import { EventManager } from "./event.js";
 import { CommandExecutor } from "./executor.js";
 import { Parsers } from "./parsers.js";
-import type { ResponseLine } from "./types.js";
+import { Semaphore } from "./semaphore.js";
+import type { BinaryResult, ResponseLine } from "./types.js";
 
 const debug = debugCreator(`${PACKAGE_NAME}:client`);
 
@@ -42,6 +44,17 @@ export type Config = net.NetConnectOpts & {
 	 * with `noidle`. `0` disables it. Defaults to 30000.
 	 */
 	heartbeatInterval?: number;
+	/**
+	 * Maximum number of `readBinary` calls running at once, each holding one
+	 * pool connection. Capped at `poolSize - 1` so other commands are not
+	 * blocked; with `poolSize: 1` they share the only connection. Defaults to 1.
+	 */
+	binaryReadConcurrency?: number;
+	/**
+	 * Chunk size in bytes requested with `binarylimit` on MPD 0.22.4 or later.
+	 * At least 64. Defaults to 524288.
+	 */
+	binaryChunkSize?: number;
 };
 
 /**
@@ -69,7 +82,23 @@ function applyDefaultValuesIfNotSet(config: Config): Config {
 	out.heartbeatInterval ??= 30000;
 	out.keepAlive ??= true;
 	out.keepAliveInitialDelay ??= 10000;
+	out.binaryReadConcurrency ??= 1;
+	out.binaryChunkSize ??= 512 * 1024;
 	return out;
+}
+
+function validateBinaryConfig(config: Config): void {
+	const { binaryReadConcurrency, binaryChunkSize } = config;
+	if (!Number.isInteger(binaryReadConcurrency) || binaryReadConcurrency < 1) {
+		throw new RangeError(
+			`binaryReadConcurrency must be a positive integer: ${binaryReadConcurrency}`,
+		);
+	}
+	if (!Number.isInteger(binaryChunkSize) || binaryChunkSize < 64) {
+		throw new RangeError(
+			`binaryChunkSize must be an integer of at least 64: ${binaryChunkSize}`,
+		);
+	}
 }
 
 /**
@@ -81,6 +110,8 @@ export class Client extends EventEmitter {
 	private connectionPool: ConnectionPool;
 	private commandExecutor: CommandExecutor;
 	private eventManager: EventManager;
+	private binaryReads: Semaphore;
+	private binaryChunkSize: number;
 	private mpdVersion = "unknown";
 
 	/**
@@ -92,6 +123,13 @@ export class Client extends EventEmitter {
 		this.connectionPool = new ConnectionPool(config);
 		this.commandExecutor = new CommandExecutor(this.connectionPool);
 		this.eventManager = new EventManager(this, this.connectionPool, config);
+		this.binaryReads = new Semaphore(
+			Math.min(
+				config.binaryReadConcurrency ?? 1,
+				Math.max(1, (config.poolSize ?? 3) - 1),
+			),
+		);
+		this.binaryChunkSize = config.binaryChunkSize ?? 512 * 1024;
 
 		this.on("newListener", (event: string | symbol) => {
 			if (typeof event !== "string") return;
@@ -110,6 +148,7 @@ export class Client extends EventEmitter {
 	static async connect(config: Config): Promise<Client> {
 		debug("Connecting...");
 		const appliedConfig = applyDefaultValuesIfNotSet(config);
+		validateBinaryConfig(appliedConfig);
 		const client = new Client(appliedConfig);
 		debug("Client instance created.");
 
@@ -204,11 +243,41 @@ export class Client extends EventEmitter {
 	}
 
 	/**
+	 * Reads a whole binary object, requesting as many chunks as needed over a
+	 * single pool connection.
+	 * @param command - `albumart` or `readpicture`.
+	 * @param uri - URI of the song.
+	 * @param options - `maxBytes` limits the object size (default 16 MiB).
+	 * @returns A promise that resolves with the object, or undefined if the
+	 *   response has no binary data (e.g. a file without an embedded picture).
+	 * @throws {BinaryTooLargeError} If the object exceeds `maxBytes`.
+	 * @throws {MpdError} If MPD rejects the command.
+	 */
+	async readBinary(
+		command: BinaryCommand,
+		uri: string,
+		options?: { maxBytes?: number },
+	): Promise<BinaryResult | undefined> {
+		debug("Reading binary: %s %s", command, uri);
+		return this.binaryReads.run(() =>
+			this.commandExecutor.withConnection((connection) =>
+				readBinaryObject(connection, command, uri, {
+					chunkSize: this.binaryChunkSize,
+					maxBytes: options?.maxBytes,
+				}),
+			),
+		);
+	}
+
+	/**
 	 * Disconnects the client, stopping event monitoring and closing all connections in the pool.
 	 * Emits a 'close' event.
 	 */
 	async disconnect(): Promise<void> {
 		debug("Disconnecting...");
+
+		// A queued read would otherwise open a new connection after the pool closed.
+		this.binaryReads.rejectWaiting(new Error("Client was disconnected."));
 
 		try {
 			await this.eventManager.stopMonitoring();

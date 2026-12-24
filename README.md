@@ -137,6 +137,8 @@ Establishes connection(s) to the MPD server and returns a connected `Client` ins
 - `maxRetries` (number): Maximum number of *retry* attempts after a failed connection or a dropped event-monitoring connection. The initial connection attempt is not counted as a retry, so the total number of attempts on the initial path is `1 + maxRetries`. Used for both initial connection and event monitoring reconnection (default: `3`).
 - `commandTimeout` (number): Milliseconds a command may wait without receiving any data before its connection is destroyed and the command rejected. Also bounds the reply to an event-connection heartbeat. `0` disables it (default: `30000`).
 - `heartbeatInterval` (number): Interval in milliseconds at which the idle event connection is probed with `noidle` (default: `30000`). `0` disables it.
+- `binaryReadConcurrency` (number): Maximum number of `readBinary` calls running at once; further calls wait. Each running call holds one pool connection, so the effective limit is capped at `poolSize - 1` to leave room for other commands. With `poolSize: 1`, binary reads and other commands share the only connection. Must be a positive integer (default: `1`).
+- `binaryChunkSize` (number): Chunk size in bytes requested with [`binarylimit`](https://mpd.readthedocs.io/en/latest/protocol.html#command-binarylimit) before the first `readBinary` on a connection. Not sent to servers older than MPD 0.22.4. Must be an integer of at least `64` (default: `524288`).
 - `keepAlive` / `keepAliveInitialDelay`: Standard `net` options; TCP keepalive is enabled with a `10000` ms initial delay by default.
 
 **Reconnection Behavior:**
@@ -179,6 +181,32 @@ Sends multiple commands as a command list and returns the response as a `Readabl
 
 **Returns:** A `Promise` resolving to a `ReadableStream` of `ResponseLine` objects for the entire command list response.
 
+### `client.readBinary(command: "albumart" | "readpicture", uri: string, options?: { maxBytes?: number }): Promise<BinaryResult | undefined>`
+
+Reads a whole binary object, such as cover art, requesting as many chunks as needed over a single pool connection.
+
+- **`command`**: `'albumart'` (a cover file next to the song) or `'readpicture'` (a picture embedded in the song).
+- **`uri`**: The URI of the song. It is escaped like any `Command` argument.
+- **`options.maxBytes`**: Largest object to accept (default: `16777216`).
+
+**Returns:** A `Promise` resolving to `{ data: Buffer, size: number, type?: string }`, or `undefined` if the response has no binary data (e.g. `readpicture` on a song without a picture). `albumart` never reports a `type`.
+
+**Rejects with:**
+
+- `BinaryTooLargeError` (with `size` and `maxBytes`) if the object is larger than `maxBytes`.
+- `MpdError` if MPD rejects the command, e.g. `albumart` when no cover file exists, or an unknown command on an old server.
+- `Error` if the response is inconsistent, e.g. the object changes while being read.
+- `Error` if `client.disconnect()` is called while the read is still waiting for its turn.
+
+`binarylimit` stays applied to a pooled connection after `readBinary` has used it. If you send `albumart` or `readpicture` yourself with `streamCommand`, do not assume a chunk size: repeat with the next `offset` until you have received `size` bytes.
+
+```typescript
+const picture = await client.readBinary("readpicture", "artist/album/01.flac");
+if (picture) {
+  console.log(picture.type, picture.data.length);
+}
+```
+
 ### `client.disconnect(): Promise<void>`
 
 Closes all connections to the MPD server, stops event monitoring, and cleans up resources.
@@ -210,6 +238,7 @@ Available utilities:
 - `takeFirstLineValue`
 - `takeFirstObject`
 - `takeFirstBinary`
+- `takeBinaryResponse` (consumes one binary response and returns `{ size?, type?, data }`, or `undefined` if it has no binary data)
 
 These utility functions are used by `pipeThrough()` or `then()` of `Promise<ReadableStream>`.
 

@@ -232,6 +232,20 @@ describe("MpdClient Integration Tests", () => {
 		}, 10000);
 	});
 
+	describe("Binary", () => {
+		it.skipIf(!process.env.MPD_TEST_PICTURE_URI)(
+			"should read an embedded picture",
+			async () => {
+				const result = await client.readBinary(
+					"readpicture",
+					String(process.env.MPD_TEST_PICTURE_URI),
+				);
+				expect(result?.data.length).toBeGreaterThan(0);
+				expect(result?.data.length).toBe(result?.size);
+			},
+		);
+	});
+
 	describe("Parsers", () => {
 		it("should parse status response using takeFirstObject", async () => {
 			const status = await client

@@ -89,6 +89,23 @@ export class MpdError extends Error {
 	static CODES_REVERSED = CODES_REVERSED;
 }
 
+/** A binary object is larger than the caller allows. */
+export class BinaryTooLargeError extends Error {
+	/** Size of the object as reported by the server. */
+	readonly size: number;
+	/** The limit that was exceeded. */
+	readonly maxBytes: number;
+
+	constructor(size: number, maxBytes: number) {
+		super(
+			`Binary object of ${size} bytes exceeds the limit of ${maxBytes} bytes`,
+		);
+		this.name = "BinaryTooLargeError";
+		this.size = size;
+		this.maxBytes = maxBytes;
+	}
+}
+
 /**
  * Checks if a response line string represents an MPD error (starts with "ACK").
  * If it is an error, creates and returns an MpdError instance.
